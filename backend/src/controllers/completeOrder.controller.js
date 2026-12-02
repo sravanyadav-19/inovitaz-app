@@ -261,8 +261,8 @@ const createOrder = async (req, res) => {
       const orderRow = await client.query(
         `INSERT INTO complete_orders
           (user_id, project_id, full_name, phone, email,
-           delivery_address_id, delivery_room, total_amount, deadline, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+           delivery_address_id, delivery_room, total_amount, deadline, notes, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'created')
          RETURNING *`,
         [
           req.user.id,
@@ -502,10 +502,27 @@ const payInstallment = async (req, res) => {
 };
 
 /* ------------------------------------------------------------------ */
+/* Pending-order sweep: an order whose 40% advance was never paid      */
+/* within 48 hours is auto-cancelled. Runs lazily on admin reads —     */
+/* no cron needed.                                                     */
+/* ------------------------------------------------------------------ */
+const cancelStalePendingOrders = async () => {
+  try {
+    await db.query(
+      `UPDATE complete_orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+       WHERE status = 'created' AND created_at < NOW() - INTERVAL '48 hours'`
+    );
+  } catch (error) {
+    logger.warn('Pending-order sweep failed', { error: error.message });
+  }
+};
+
+/* ------------------------------------------------------------------ */
 /* Admin: list + update                                                */
 /* ------------------------------------------------------------------ */
 const getAllOrders = async (req, res) => {
   try {
+    await cancelStalePendingOrders();
     const result = await db.query(
       `SELECT co.*, p.title AS project_title, u.email AS user_email,
               da.label AS delivery_label
@@ -513,6 +530,7 @@ const getAllOrders = async (req, res) => {
        JOIN projects p ON p.id = co.project_id
        JOIN users u ON u.id = co.user_id
        JOIN delivery_addresses da ON da.id = co.delivery_address_id
+       WHERE co.status != 'created'
        ORDER BY co.created_at DESC
        LIMIT 500`
     );
@@ -535,7 +553,27 @@ const getAllOrders = async (req, res) => {
         remainingBalance: remainingBalance(insts),
       };
     });
-    return res.json({ success: true, data });
+    // Pending (advance not yet paid) — shown as a separate compact strip,
+    // never mixed into the real build board.
+    const pendingResult = await db.query(
+      `SELECT co.id, co.full_name, co.total_amount, co.created_at,
+              p.title AS project_title, u.email AS user_email
+       FROM complete_orders co
+       JOIN projects p ON p.id = co.project_id
+       JOIN users u ON u.id = co.user_id
+       WHERE co.status = 'created'
+       ORDER BY co.created_at DESC
+       LIMIT 50`
+    );
+    const pending = pendingResult.map((r) => ({
+      id: r.id,
+      fullName: r.full_name,
+      projectTitle: r.project_title,
+      userEmail: r.user_email,
+      totalAmount: r.total_amount,
+      createdAt: r.created_at,
+    }));
+    return res.json({ success: true, data, pending });
   } catch (error) {
     logger.error('Admin complete orders error', { error: error.message });
     return res.status(500).json({
@@ -691,7 +729,7 @@ const handleInstallmentPaid = async (internalOrderId, razorpayOrderId) => {
       // A paid installment un-pauses the build if it was paused for overdue.
       await db.query(
         `UPDATE complete_orders SET status = 'active', updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1 AND status = 'paused'`,
+         WHERE id = $1 AND status IN ('created', 'paused')`,
         [installment.order_id]
       );
     }

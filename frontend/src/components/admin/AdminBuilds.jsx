@@ -26,6 +26,7 @@ const INST_CLS = {
  */
 export default function AdminBuilds() {
   const [orders, setOrders] = useState([]);
+  const [pending, setPending] = useState([]);
   const [capacity, setCapacity] = useState(null);
   const [limitDraft, setLimitDraft] = useState("");
   const [savingLimit, setSavingLimit] = useState(false);
@@ -39,6 +40,7 @@ export default function AdminBuilds() {
       completeOrdersAPI.getCapacity().catch(() => null),
     ]);
     setOrders(res?.data || []);
+    setPending(res?.pending || []);
     if (capRes?.success) {
       setCapacity(capRes.data);
       setLimitDraft(String(capRes.data.limit));
@@ -159,6 +161,30 @@ export default function AdminBuilds() {
           {[...Array(3)].map((_, i) => (
             <div key={i} className="h-44 bg-surface border border-surface-variant rounded-2xl animate-pulse" />
           ))}
+        </div>
+      )}
+
+      {/* Awaiting advance payment — orders placed but not yet paid. These are
+          NOT real build orders: no slot is allocated and no work starts until
+          the 40% advance lands. Auto-cancelled after 48 hours unpaid. */}
+      {!loading && pending.length > 0 && (
+        <div className="bg-surface border border-dashed border-surface-variant rounded-2xl p-5">
+          <p className="text-outline text-sm font-semibold mb-3">
+            🕐 Awaiting advance payment ({pending.length}) — no slot allocated yet
+          </p>
+          <div className="space-y-2">
+            {pending.map((p) => (
+              <div key={p.id} className="flex items-center justify-between gap-3 text-sm flex-wrap">
+                <span className="text-outline">
+                  <span className="text-white font-medium">{p.fullName}</span>
+                  {" · "}{p.projectTitle}{" · ₹"}{(p.totalAmount / 100).toLocaleString("en-IN")}
+                </span>
+                <span className="text-outline-variant text-xs">
+                  {new Date(p.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

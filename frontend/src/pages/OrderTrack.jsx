@@ -8,6 +8,7 @@ import { AuthContext } from "../context/AuthContext";
 import { formatINRFromPaise } from "../utils/price";
 
 const STATUS_META = {
+  created: { label: "Awaiting advance payment", cls: "badge badge-warning" },
   active: { label: "Active", cls: "badge badge-success" },
   paused: { label: "Paused — payment overdue", cls: "badge badge-danger" },
   ready: { label: "Ready for pickup", cls: "badge badge-success" },

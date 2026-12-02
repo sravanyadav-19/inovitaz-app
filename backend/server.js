@@ -157,6 +157,18 @@ const isInovitazSubdomain = (origin) => {
   }
 };
 
+// *.localhost / 127.0.0.1 — reserved loopback (RFC 6761), used to simulate
+// our subdomains in local dev (e.g. http://order.localhost:5173). No real
+// external origin can ever live on .localhost, so this is safe to allow.
+const isLocalDevOrigin = (origin) => {
+  try {
+    const host = new URL(origin).hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');
+  } catch {
+    return false;
+  }
+};
+
 // Vercel mints a NEW per-deployment hash URL on every push
 // (<name>-<hash>-<team>.vercel.app). Exact matches can't keep up with
 // branch previews, so allow this project's Vercel team scope only:
@@ -173,7 +185,7 @@ app.use(cors({
   origin: function (origin, callback) {
     if (!origin) return callback(null, true);
     const isAllowed = allowedOrigins.includes(origin) || isOwnVercelPreview(origin) || isInovitazSubdomain(origin) ||
-      (!isProduction && (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')));
+      isLocalDevOrigin(origin);
     if (isAllowed) {
       callback(null, true);
     } else {
