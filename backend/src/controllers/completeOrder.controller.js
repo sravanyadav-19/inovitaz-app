@@ -586,7 +586,7 @@ const getAllOrders = async (req, res) => {
 const updateOrder = async (req, res) => {
   try {
     const orderId = Number(req.params.id);
-    const allowed = ['active', 'paused', 'ready', 'completed', 'cancelled'];
+    const allowed = ['active', 'paused', 'ready', 'completed', 'cancelled', 'delivered'];
     const updates = [];
     const params = [];
 
@@ -605,6 +605,23 @@ const updateOrder = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Nothing to update' });
     }
 
+    // 'delivered' = terminal in-person handover — gated on MONEY, not on
+    // status labels: every installment must be paid. (Agreed rule: the
+    // Delivered button unlocks only when the final payment is in.)
+    if (req.body.status === 'delivered') {
+      const outstanding = await db.query(
+        `SELECT COUNT(*)::int AS n, COALESCE(SUM(amount), 0)::int AS amt
+         FROM order_installments WHERE order_id = $1 AND status != 'paid'`,
+        [orderId]
+      );
+      if (outstanding[0].n > 0) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot mark delivered — ${formatINR(outstanding[0].amt)} is still outstanding. This unlocks when the final payment lands.`,
+        });
+      }
+    }
+
     params.push(orderId);
     const result = await db.query(
       `UPDATE complete_orders SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP
@@ -614,6 +631,10 @@ const updateOrder = async (req, res) => {
     if (result.length === 0) {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
+    // Lifecycle mails — fire-and-forget with their own try/catch + email_log
+    // idempotency; a mail failure must never fail the status update.
+    if (req.body.status === 'ready') sendBuildReadyMail(orderId);
+    if (req.body.status === 'delivered') sendDeliveredMail(orderId);
     return res.json({ success: true, data: toClient(result[0]) });
   } catch (error) {
     logger.error('Update complete order error', { error: error.message });
@@ -622,13 +643,32 @@ const updateOrder = async (req, res) => {
 };
 
 /* ------------------------------------------------------------------ */
-/* Confirmation email (fires after installment 1 is paid)              */
+/* Advance receipt email (fires after installment 1 is paid)          */
+/*                                                                     */
+/* Idempotent: Razorpay's webhook AND the verify endpoint both fire    */
+/* handleInstallmentPaid for the SAME payment. The email_log row is    */
+/* claimed BEFORE sending (UNIQUE(order_id, mail_type)), so exactly    */
+/* one mail goes out no matter how many times the hook runs.           */
 /* ------------------------------------------------------------------ */
+const ADVANCE_RECEIPT_MAIL = 'advance_receipt';
+
+const escapeHtml = (s) =>
+  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const fmtDateIST = (d) =>
+  new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+
+const fmtDateTimeIST = (d) =>
+  new Date(d).toLocaleString('en-IN', {
+    day: 'numeric', month: 'short', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata',
+  });
+
 const sendOrderConfirmation = async (orderId) => {
+  let logId = null;
   try {
     const result = await db.query(
-      `SELECT co.*, p.title AS project_title, da.label AS delivery_label, da.line1 AS delivery_line1,
-              da.city AS delivery_city, da.state AS delivery_state, da.pincode AS delivery_pincode
+      `SELECT co.*, p.title AS project_title, da.label AS delivery_label
        FROM complete_orders co
        JOIN projects p ON p.id = co.project_id
        JOIN delivery_addresses da ON da.id = co.delivery_address_id
@@ -642,52 +682,417 @@ const sendOrderConfirmation = async (orderId) => {
       `SELECT * FROM order_installments WHERE order_id = $1 ORDER BY installment_number`,
       [orderId]
     );
-    const rows = instResult
+    const advance = instResult.find((i) => i.installment_number === 1);
+    const next = instResult.find((i) => i.status !== 'paid');
+
+    // The Razorpay payment id lives on the shared `orders` row that the
+    // installment points at (order_installments.razorpay_order_id = orders.id).
+    let paymentId = null;
+    if (advance && advance.razorpay_order_id) {
+      const pay = await db.query(
+        `SELECT razorpay_payment_id FROM orders WHERE id = $1`,
+        [advance.razorpay_order_id]
+      );
+      paymentId = pay.length ? pay[0].razorpay_payment_id : null;
+    }
+
+    const balance = instResult
+      .filter((i) => i.status !== 'paid')
+      .reduce((s, i) => s + i.amount, 0);
+    const receiptNo = `INZ-CO-${order.id}-I1`;
+    const subject = `Payment receipt — advance received | Build #${order.id} | InovitaZ`;
+
+    // Claim the send exactly once. If this returns no row, a previous
+    // hook call already sent (or is sending) this mail — stop here.
+    const claim = await db.query(
+      `INSERT INTO email_log (order_id, mail_type, recipient, subject)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (order_id, mail_type) DO NOTHING
+       RETURNING id`,
+      [orderId, ADVANCE_RECEIPT_MAIL, order.email, subject]
+    );
+    if (claim.length === 0) return;
+    logId = claim[0].id;
+
+    const scheduleRows = instResult
       .map(
         (i) => `<tr>
-          <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;">${i.label}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;text-align:right;">${formatINR(i.amount)}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;">${new Date(i.due_date).toLocaleDateString('en-IN')}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;">${i.status === 'paid' ? '✅ Paid' : 'Due'}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${escapeHtml(i.label)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;font-weight:600;text-align:right;">${formatINR(i.amount)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${fmtDateIST(i.due_date)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;">${i.status === 'paid' ? '<span style="color:#16a34a;font-weight:700;">Paid ✓</span>' : '<span style="color:#b45309;">Due</span>'}</td>
         </tr>`
       )
       .join('');
 
+    const receiptRow = (label, value, { bold = false, accent = false } = {}) => `
+              <tr>
+                <td style="padding:7px 0;font-size:14px;color:#64748b;width:140px;vertical-align:top;">${label}</td>
+                <td style="padding:7px 0;font-size:14px;color:${accent ? '#16a34a' : '#0f172a'};font-weight:${bold || accent ? '700' : '400'};">${value}</td>
+              </tr>`;
+
+    const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payment receipt</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0;">Advance payment received — your build slot is allocated.</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f1f5f9;padding:32px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="background-color:#1d4ed8;background-image:linear-gradient(135deg,#0f2a5c 0%,#1d4ed8 100%);padding:32px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:700;color:#ffffff;letter-spacing:2px;">INOVITAZ</div>
+              <div style="margin-top:6px;font-size:11px;color:#bfdbfe;font-weight:600;letter-spacing:1.8px;text-transform:uppercase;">Premium IoT Project Marketplace</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:36px 32px 28px 32px;background-color:#ffffff;">
+              <h1 style="margin:0 0 18px 0;font-size:22px;line-height:1.35;font-weight:700;color:#0f172a;">Advance payment received 🎉</h1>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Hi ${escapeHtml(order.full_name)},</p>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Your 40% advance for <strong style="color:#0f172a;">${escapeHtml(order.project_title)}</strong> is confirmed — <strong style="color:#0f172a;">your build slot is now allocated</strong> and the workbench starts on it today.</p>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                <tr>
+                  <td style="padding:16px 20px;">
+                    <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Receipt</p>
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      ${receiptRow('Receipt No', receiptNo, { bold: true })}
+                      ${receiptRow('Payment ID', escapeHtml(paymentId || '—'))}
+                      ${receiptRow('Paid on', fmtDateTimeIST(advance && advance.paid_at ? advance.paid_at : new Date()))}
+                      ${receiptRow('Amount paid', `${formatINR(advance ? advance.amount : 0)} <span style="font-weight:400;color:#64748b;">(40% advance)</span>`, { accent: true })}
+                      ${receiptRow('Order total', formatINR(order.total_amount), { bold: true })}
+                      ${receiptRow('Balance remaining', formatINR(balance))}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:24px 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Payment schedule</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:collapse;">
+                <tr style="background-color:#f8fafc;">
+                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Installment</th>
+                  <th style="padding:9px 12px;text-align:right;font-size:12px;color:#64748b;">Amount</th>
+                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Due</th>
+                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Status</th>
+                </tr>
+                ${scheduleRows}
+              </table>
+
+              ${next ? `<p style="margin:18px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">Next up: <strong style="color:#0f172a;">${formatINR(next.amount)}</strong> — due by <strong style="color:#0f172a;">${fmtDateIST(next.due_date)}</strong>. Pay anytime from your order page.</p>` : ''}
+
+              <p style="margin:18px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">Delivery: ${escapeHtml(order.delivery_label)}${order.delivery_room ? `, ${escapeHtml(order.delivery_room)}` : ''} &middot; Build deadline: <strong style="color:#0f172a;">${fmtDateIST(order.deadline)}</strong> (25 days)</p>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:26px 0 10px 0;">
+                <tr>
+                  <td align="center">
+                    <a href="https://order.inovitaz.in/track" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#2563eb;background-image:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:16px 44px;border-radius:12px;">Track your build</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:20px 32px;background-color:#f8fafc;text-align:center;border-top:1px solid #e2e8f0;">
+              <p style="margin:0 0 6px 0;font-size:12px;line-height:1.5;color:#94a3b8;">Questions? Just reply to this email — we read every message.</p>
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#b6c2d1;">&copy; ${new Date().getFullYear()} InovitaZ &middot; All rights reserved</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
     await sendEmail({
       to: order.email,
-      subject: `Order confirmed — ${order.project_title} (Build #${order.id})`,
-      html: `
-        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#111827;">
-          <h2 style="color:#2563eb;">Your build is confirmed 🎉</h2>
-          <p>Hi ${order.full_name},</p>
-          <p>We've received your order and your first payment. Our workbench starts on it today.</p>
-          <table style="width:100%;border-collapse:collapse;font-size:14px;margin:16px 0;">
-            <tr><td style="padding:6px 0;color:#6b7280;">Project</td><td style="padding:6px 0;font-weight:600;">${order.project_title}</td></tr>
-            <tr><td style="padding:6px 0;color:#6b7280;">Total</td><td style="padding:6px 0;font-weight:600;">${formatINR(order.total_amount)}</td></tr>
-            <tr><td style="padding:6px 0;color:#6b7280;">Delivery</td><td style="padding:6px 0;">${order.delivery_label}${order.delivery_room ? `, ${order.delivery_room}` : ''}</td></tr>
-            <tr><td style="padding:6px 0;color:#6b7280;">Deadline</td><td style="padding:6px 0;font-weight:600;">${new Date(order.deadline).toLocaleDateString('en-IN')} (25 days)</td></tr>
-          </table>
-          <h3 style="margin:20px 0 8px;">Payment schedule</h3>
-          <table style="width:100%;border-collapse:collapse;font-size:14px;border:1px solid #e5e7eb;">
-            <tr style="background:#f9fafb;">
-              <th style="padding:8px 12px;text-align:left;">Installment</th>
-              <th style="padding:8px 12px;text-align:right;">Amount</th>
-              <th style="padding:8px 12px;text-align:left;">Due</th>
-              <th style="padding:8px 12px;text-align:left;">Status</th>
-            </tr>
-            ${rows}
-          </table>
-          <p style="margin-top:20px;">Track everything on your
-            <a href="https://order.inovitaz.in/track" style="color:#2563eb;">order page</a>.
-            Questions? Just reply to this email.</p>
-          <p style="color:#6b7280;font-size:12px;margin-top:24px;">— Team InovitaZ</p>
-        </div>`,
+      subject,
+      html,
       replyTo: 'support@inovitaz.in',
-      devLogLabel: 'complete-order-confirmation',
+      devLogLabel: 'complete-order-advance-receipt',
     });
+    await db.query(`UPDATE email_log SET status = 'sent', sent_at = NOW() WHERE id = $1`, [logId]);
   } catch (error) {
+    if (logId) {
+      await db
+        .query(`UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1`, [logId, String(error.message || error)])
+        .catch(() => {});
+    }
     // Email must never break the payment flow.
-    logger.error('Order confirmation email failed', { orderId, error: error.message });
+    logger.error('Advance receipt email failed', { orderId, error: error.message });
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* Lifecycle mails — Mail A (build ready) + Mail B (delivered).        */
+/* Same exactly-once discipline as the advance receipt: the email_log  */
+/* row is claimed BEFORE sending, so repeats can never double-mail.    */
+/* ------------------------------------------------------------------ */
+const BUILD_READY_MAIL = 'build_ready';
+const DELIVERED_MAIL = 'delivered';
+
+const claimMail = async (orderId, mailType, recipient, subject) => {
+  const claim = await db.query(
+    `INSERT INTO email_log (order_id, mail_type, recipient, subject)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (order_id, mail_type) DO NOTHING
+     RETURNING id`,
+    [orderId, mailType, recipient, subject]
+  );
+  return claim.length ? claim[0].id : null;
+};
+
+const settleMail = async (logId, error) => {
+  if (!logId) return;
+  await db
+    .query(
+      error
+        ? `UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1`
+        : `UPDATE email_log SET status = 'sent', sent_at = NOW() WHERE id = $1`,
+      error ? [logId, String(error)] : [logId]
+    )
+    .catch(() => {});
+};
+
+/* Everything the lifecycle mails need, in one place. */
+const fetchOrderMailContext = async (orderId) => {
+  const orderRes = await db.query(
+    `SELECT co.*, p.title AS project_title, da.label AS delivery_label
+     FROM complete_orders co
+     JOIN projects p ON p.id = co.project_id
+     JOIN delivery_addresses da ON da.id = co.delivery_address_id
+     WHERE co.id = $1`,
+    [orderId]
+  );
+  if (orderRes.length === 0) return null;
+  const installments = await db.query(
+    `SELECT * FROM order_installments WHERE order_id = $1 ORDER BY installment_number`,
+    [orderId]
+  );
+  // Razorpay payment ids live on the shared `orders` rows the installments
+  // point at (order_installments.razorpay_order_id = orders.id).
+  const paymentIds = {};
+  for (const inst of installments) {
+    if (inst.razorpay_order_id) {
+      const pay = await db.query(`SELECT razorpay_payment_id FROM orders WHERE id = $1`, [inst.razorpay_order_id]);
+      paymentIds[inst.installment_number] = pay.length ? pay[0].razorpay_payment_id : null;
+    }
+  }
+  return { order: orderRes[0], installments, paymentIds };
+};
+
+const scheduleTableHtml = (installments) => {
+  const rows = installments
+    .map(
+      (i) => `<tr>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${escapeHtml(i.label)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;font-weight:600;text-align:right;">${formatINR(i.amount)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${fmtDateIST(i.due_date)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;">${i.status === 'paid' ? '<span style="color:#16a34a;font-weight:700;">Paid ✓</span>' : '<span style="color:#b45309;">Due</span>'}</td>
+        </tr>`
+    )
+    .join('');
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:collapse;">
+              <tr style="background-color:#f8fafc;">
+                <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Installment</th>
+                <th style="padding:9px 12px;text-align:right;font-size:12px;color:#64748b;">Amount</th>
+                <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Due</th>
+                <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Status</th>
+              </tr>
+              ${rows}
+            </table>`;
+};
+
+/* The branded shell — same design language as the auth + receipt mails. */
+const lifecycleShell = ({ preheader, heading, bodyHtml, cta }) => `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${heading}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0;">${preheader}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f1f5f9;padding:32px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="background-color:#1d4ed8;background-image:linear-gradient(135deg,#0f2a5c 0%,#1d4ed8 100%);padding:32px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:700;color:#ffffff;letter-spacing:2px;">INOVITAZ</div>
+              <div style="margin-top:6px;font-size:11px;color:#bfdbfe;font-weight:600;letter-spacing:1.8px;text-transform:uppercase;">Premium IoT Project Marketplace</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:36px 32px 28px 32px;background-color:#ffffff;">
+              <h1 style="margin:0 0 18px 0;font-size:22px;line-height:1.35;font-weight:700;color:#0f172a;">${heading}</h1>
+              ${bodyHtml}
+              ${
+                cta
+                  ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:26px 0 10px 0;">
+                <tr>
+                  <td align="center">
+                    <a href="${cta.link}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#2563eb;background-image:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:16px 44px;border-radius:12px;">${cta.text}</a>
+                  </td>
+                </tr>
+              </table>`
+                  : ''
+              }
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:20px 32px;background-color:#f8fafc;text-align:center;border-top:1px solid #e2e8f0;">
+              <p style="margin:0 0 6px 0;font-size:12px;line-height:1.5;color:#94a3b8;">Questions? Just reply to this email — we read every message.</p>
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#b6c2d1;">&copy; ${new Date().getFullYear()} InovitaZ &middot; All rights reserved</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+const infoBox = (inner) => `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                <tr>
+                  <td style="padding:16px 20px;font-size:15px;line-height:1.65;color:#334155;">${inner}</td>
+                </tr>
+              </table>`;
+
+/* ------------------------------------------------------------------ */
+/* Mail A — fires when the admin marks the build 'ready'.              */
+/* Data-driven balance block: money owed -> pay-now ask; settled ->    */
+/* delivery promise. "Ahead of schedule" is a conditional line, never  */
+/* a gate — every completion mails, early or late.                     */
+/* ------------------------------------------------------------------ */
+const sendBuildReadyMail = async (orderId) => {
+  let logId = null;
+  try {
+    const ctx = await fetchOrderMailContext(orderId);
+    if (!ctx) return;
+    const { order, installments } = ctx;
+    const balance = installments
+      .filter((i) => i.status !== 'paid')
+      .reduce((s, i) => s + i.amount, 0);
+    const early = new Date() < new Date(order.deadline);
+    const subject = `Your build is complete 🎉 | Build #${order.id} | InovitaZ`;
+
+    logId = await claimMail(orderId, BUILD_READY_MAIL, order.email, subject);
+    if (!logId) return; // already sent
+
+    const balanceBlock =
+      balance > 0
+        ? infoBox(
+            `<strong style="color:#0f172a;">One step left.</strong> Outstanding balance: <strong style="color:#b45309;">${formatINR(balance)}</strong>. Pay now from your order page (UPI or card), or keep it ready at handover — delivery is in person, and the handover is scheduled once the payment is in.`
+          )
+        : infoBox(
+            `<strong style="color:#16a34a;">Fully paid ✓</strong> — nothing left to pay. Your project will be delivered to you within <strong style="color:#0f172a;">2–3 business days</strong>.`
+          );
+
+    const html = lifecycleShell({
+      preheader: `${order.project_title} is built and tested — next stop, delivery.`,
+      heading: 'Your build is complete 🎉',
+      bodyHtml: `
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Hi ${escapeHtml(order.full_name)},</p>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Great news — your <strong style="color:#0f172a;">${escapeHtml(order.project_title)}</strong> build is complete and tested.</p>
+              ${early ? `<p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#16a34a;font-weight:600;">🎉 Ahead of schedule — the deadline was ${fmtDateIST(order.deadline)}.</p>` : ''}
+              ${balanceBlock}
+              <p style="margin:24px 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Payment schedule</p>
+              ${scheduleTableHtml(installments)}`,
+      cta:
+        balance > 0
+          ? { text: `Pay ${formatINR(balance)} now`, link: 'https://order.inovitaz.in/track' }
+          : { text: 'Track your build', link: 'https://order.inovitaz.in/track' },
+    });
+
+    await sendEmail({
+      to: order.email,
+      subject,
+      html,
+      replyTo: 'support@inovitaz.in',
+      devLogLabel: 'build-ready-mail',
+    });
+    await settleMail(logId);
+  } catch (error) {
+    await settleMail(logId, error && error.message ? error.message : error);
+    logger.error('Build-ready mail failed', { orderId, error: error.message });
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* Mail B — fires when the admin marks the order 'delivered' (button   */
+/* is gated on full payment, server-side too). Thank-you + the full    */
+/* receipt: every installment with its Razorpay payment id.            */
+/* ------------------------------------------------------------------ */
+const sendDeliveredMail = async (orderId) => {
+  let logId = null;
+  try {
+    const ctx = await fetchOrderMailContext(orderId);
+    if (!ctx) return;
+    const { order, installments, paymentIds } = ctx;
+    const subject = `Delivered — thank you for choosing InovitaZ | Build #${order.id}`;
+
+    logId = await claimMail(orderId, DELIVERED_MAIL, order.email, subject);
+    if (!logId) return; // already sent
+
+    const totalPaid = installments
+      .filter((i) => i.status === 'paid')
+      .reduce((s, i) => s + i.amount, 0);
+    const receiptRows = installments
+      .map(
+        (i) => `<tr>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${escapeHtml(i.label)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;font-weight:600;text-align:right;">${formatINR(i.amount)}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${i.paid_at ? fmtDateIST(i.paid_at) : '—'}</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;font-family:monospace;">${escapeHtml(paymentIds[i.installment_number] || '—')}</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = lifecycleShell({
+      preheader: `${order.project_title} delivered — receipt inside.`,
+      heading: 'Delivered ✅',
+      bodyHtml: `
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Hi ${escapeHtml(order.full_name)},</p>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Your <strong style="color:#0f172a;">${escapeHtml(order.project_title)}</strong> was delivered on ${fmtDateIST(new Date())}. It was a pleasure building for you — thank you for choosing InovitaZ.</p>
+              <p style="margin:24px 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Full payment receipt</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:collapse;">
+                <tr style="background-color:#f8fafc;">
+                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Installment</th>
+                  <th style="padding:9px 12px;text-align:right;font-size:12px;color:#64748b;">Amount</th>
+                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Paid on</th>
+                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Payment ID</th>
+                </tr>
+                ${receiptRows}
+                <tr style="background-color:#f8fafc;">
+                  <td style="padding:10px 12px;font-size:14px;font-weight:700;color:#0f172a;">Total paid</td>
+                  <td style="padding:10px 12px;font-size:14px;font-weight:700;color:#16a34a;text-align:right;">${formatINR(totalPaid)}</td>
+                  <td colspan="2"></td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">Keep this mail as your receipt. Questions, feedback, or your next project — just reply to this email; we read every message. We look forward to building with you again.</p>
+              <p style="margin:16px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">— Team InovitaZ</p>`,
+    });
+
+    await sendEmail({
+      to: order.email,
+      subject,
+      html,
+      replyTo: 'support@inovitaz.in',
+      devLogLabel: 'delivered-mail',
+    });
+    await settleMail(logId);
+  } catch (error) {
+    await settleMail(logId, error && error.message ? error.message : error);
+    logger.error('Delivered mail failed', { orderId, error: error.message });
   }
 };
 

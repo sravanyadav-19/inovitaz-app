@@ -295,8 +295,9 @@ const verifyPayment = async (req, res) => {
       return { alreadyProcessed: false, internalOrderId: order.id };
     });
 
-    await markBuildRequestAdvancePaid(order.id);
-    await completeOrderHooks.handleInstallmentPaid(order.id, razorpay_order_id);
+    // NB: `order` is scoped to the transaction above — use the returned id.
+    await markBuildRequestAdvancePaid(result.internalOrderId);
+    await completeOrderHooks.handleInstallmentPaid(result.internalOrderId, razorpay_order_id);
 
     logger.payment(
       result.alreadyProcessed ? 'PAYMENT_DUPLICATE' : 'PAYMENT_VERIFIED',

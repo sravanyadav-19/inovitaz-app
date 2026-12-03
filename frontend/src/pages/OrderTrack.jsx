@@ -13,6 +13,7 @@ const STATUS_META = {
   paused: { label: "Paused — payment overdue", cls: "badge badge-danger" },
   ready: { label: "Ready for pickup", cls: "badge badge-success" },
   completed: { label: "Completed", cls: "badge badge-success" },
+  delivered: { label: "Delivered ✅", cls: "badge badge-primary" },
   cancelled: { label: "Cancelled", cls: "badge badge-danger" },
 };
 

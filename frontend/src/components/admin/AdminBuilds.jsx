@@ -9,6 +9,7 @@ const ORDER_STATUS = {
   paused: { label: "Paused (overdue)", cls: "badge badge-danger" },
   ready: { label: "Ready for pickup", cls: "badge badge-success" },
   completed: { label: "Completed", cls: "badge badge-success" },
+  delivered: { label: "Delivered", cls: "badge badge-primary" },
   cancelled: { label: "Cancelled", cls: "badge badge-danger" },
 };
 
@@ -105,6 +106,19 @@ export default function AdminBuilds() {
     } finally {
       setSavingId(null);
     }
+  };
+
+  // 'delivered' is the terminal handover step — server gates it on full
+  // payment. Confirm first: clicking emails the customer the delivery
+  // confirmation + full receipt and closes the order.
+  const markDelivered = (order) => {
+    if (
+      !window.confirm(
+        `Mark order #${order.id} as delivered?\n\nThis emails ${order.fullName} the delivery confirmation + full payment receipt and closes the order.`
+      )
+    )
+      return;
+    setStatus(order, "delivered");
   };
 
   return (
@@ -269,6 +283,12 @@ export default function AdminBuilds() {
                   <button type="button" onClick={() => setStatus(order, "completed")} disabled={savingId === order.id}
                     className="btn btn-primary min-h-11 text-sm disabled:opacity-60">
                     → Mark completed
+                  </button>
+                )}
+                {order.status === "completed" && (
+                  <button type="button" onClick={() => markDelivered(order)} disabled={savingId === order.id}
+                    className="btn btn-primary min-h-11 text-sm disabled:opacity-60">
+                    ✓ Mark delivered — email customer
                   </button>
                 )}
                 {(order.status === "active" || order.status === "paused") && (
