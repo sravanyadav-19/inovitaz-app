@@ -123,6 +123,22 @@ const sendEmail = async ({ to, subject, html, replyTo, devLogLabel, devLogLink }
   return { preview: devLogLink };
 };
 
+
+/* ------------------------------------------------------------------ */
+/* Brand header for every transactional mail: hosted primary logo      */
+/* (full wordmark) on a white strip. Email clients can only load       */
+/* hosted absolute URLs — relative paths and base64 are blocked.       */
+/* ------------------------------------------------------------------ */
+const EMAIL_ASSET_BASE = (process.env.EMAIL_ASSET_BASE || 'https://www.inovitaz.in').replace(/\/+$/, '');
+
+const BRAND_HEADER_HTML = `
+          <tr>
+            <td style="background-color:#ffffff;padding:24px 32px 18px 32px;text-align:center;border-bottom:3px solid #1d4ed8;">
+              <img src="${EMAIL_ASSET_BASE}/inovitaz-primary-logo.png" alt="InovitaZ" width="112" height="56" style="height:56px;width:112px;display:inline-block;border:0;outline:none;text-decoration:none;" />
+              <div style="margin-top:10px;font-size:11px;color:#64748b;font-weight:600;letter-spacing:1.8px;text-transform:uppercase;">Premium IoT Project Marketplace</div>
+            </td>
+          </tr>`;
+
 /* ------------------------------------------------------------------ */
 /* HTML shell                                                          */
 /* ------------------------------------------------------------------ */
@@ -164,12 +180,7 @@ const buildEmailHtml = ({ heading, name, intro = [], ctaText, ctaLink, fallbackA
     <tr>
       <td align="center">
         <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;${FONT}">
-          <tr>
-            <td style="background-color:#1d4ed8;background-image:linear-gradient(135deg,#0f2a5c 0%,#1d4ed8 100%);padding:32px 32px;text-align:center;">
-              <div style="font-size:22px;font-weight:700;color:#ffffff;letter-spacing:2px;">INOVITAZ</div>
-              <div style="margin-top:6px;font-size:11px;color:#bfdbfe;font-weight:600;letter-spacing:1.8px;text-transform:uppercase;">Premium IoT Project Marketplace</div>
-            </td>
-          </tr>
+${BRAND_HEADER_HTML}
           <tr>
             <td style="padding:36px 32px 28px 32px;background-color:#ffffff;">
               <h1 style="margin:0 0 18px 0;font-size:22px;line-height:1.35;font-weight:700;color:#0f172a;">${heading}</h1>
@@ -276,4 +287,5 @@ module.exports = {
   sendVerificationEmail,
   sendPasswordResetEmail,
   sendEmail,
+  BRAND_HEADER_HTML,
 };
