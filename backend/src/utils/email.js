@@ -139,7 +139,10 @@ const EMAIL_ASSET_BASE = (process.env.EMAIL_ASSET_BASE || 'https://www.inovitaz.
  * phones fall back to Georgia/serif. Elegant either way. */
 const MAIL_FONT = "font-family:'Palatino Linotype',Palatino,'Book Antiqua',Georgia,'Times New Roman',serif;";
 
-const mailAsset = (name) => `${EMAIL_ASSET_BASE}/mail/${name}.webp`;
+/* ?v=N cache-bust: Gmail's image proxy caches aggressively per URL —
+ * bump N whenever an asset is replaced so clients re-fetch instead of
+ * serving a stale (or previously-failed) cached copy. */
+const mailAsset = (name) => `${EMAIL_ASSET_BASE}/mail/${name}.webp?v=2`;
 
 /* ------------------------------------------------------------------ */
 /* Shared shell — every transactional mail wears this.                 */
