@@ -8,7 +8,14 @@
  *  - Else if SMTP_* is set     -> send via nodemailer SMTP (for local Gmail testing).
  *  - Else (dev, no creds)       -> log the email to the console.
  *
- * Handles sending verification and notification emails.
+ * Design system (approved showcase — 7 mails, one shell):
+ *  - White page, white card, navy banner (white lockup + fan rays) on top.
+ *  - Optional hero illustration per mail, Palatino Linotype typography.
+ *  - Footer: navy lockup + support link + social chips + copyright.
+ *  - All imagery is hosted WebP (tiny + fast). Email clients can only load
+ *    hosted absolute URLs — relative paths and base64 are blocked. WebP
+ *    renders everywhere modern (Gmail web/mobile); ancient Outlook desktop
+ *    shows the alt text instead — acceptable for our audience.
  */
 
 const nodemailer = require('nodemailer');
@@ -123,45 +130,27 @@ const sendEmail = async ({ to, subject, html, replyTo, devLogLabel, devLogLink }
   return { preview: devLogLink };
 };
 
-
 /* ------------------------------------------------------------------ */
-/* Brand header for every transactional mail: hosted primary logo      */
-/* (full wordmark) on a white strip. Email clients can only load       */
-/* hosted absolute URLs — relative paths and base64 are blocked.       */
+/* Design system constants                                             */
 /* ------------------------------------------------------------------ */
 const EMAIL_ASSET_BASE = (process.env.EMAIL_ASSET_BASE || 'https://www.inovitaz.in').replace(/\/+$/, '');
 
-const BRAND_HEADER_HTML = `
-          <tr>
-            <td style="background-color:#ffffff;padding:24px 32px 18px 32px;text-align:center;border-bottom:3px solid #1d4ed8;">
-              <img src="${EMAIL_ASSET_BASE}/inovitaz-primary-logo.png" alt="InovitaZ" width="112" height="56" style="height:56px;width:112px;display:inline-block;border:0;outline:none;text-decoration:none;" />
-              <div style="margin-top:10px;font-size:11px;color:#64748b;font-weight:600;letter-spacing:1.8px;text-transform:uppercase;">Premium IoT Project Marketplace</div>
-            </td>
-          </tr>`;
+/* Palatino Linotype ships with Windows/Office; Palatino covers macOS —
+ * phones fall back to Georgia/serif. Elegant either way. */
+const MAIL_FONT = "font-family:'Palatino Linotype',Palatino,'Book Antiqua',Georgia,'Times New Roman',serif;";
+
+const mailAsset = (name) => `${EMAIL_ASSET_BASE}/mail/${name}.webp`;
 
 /* ------------------------------------------------------------------ */
-/* HTML shell                                                          */
+/* Shared shell — every transactional mail wears this.                 */
+/*                                                                     */
+/* mailShell({ preheader, hero, heading, bodyHtml, cta })              */
+/*   hero: asset name without extension (verify|reset|receipt|build|   */
+/*         delivered|support|query) — optional                         */
+/*   cta:  { text, link } — optional                                   */
 /* ------------------------------------------------------------------ */
-const buildEmailHtml = ({ heading, name, intro = [], ctaText, ctaLink, fallbackAnchorText, note, highlights = [] }) => {
+const mailShell = ({ preheader, hero, heading, bodyHtml, cta }) => {
   const year = new Date().getFullYear();
-  const introHtml = intro
-    .map((p) => `<p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">${p}</p>`)
-    .join('');
-  const FONT = "font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
-  // Optional "what you unlock" list — mirrors the benefit-led copy of the site
-  // (plain words, honest products: source code, schematic, build guide).
-  const highlightsHtml = highlights.length
-    ? `
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-                <tr>
-                  <td style="padding:16px 20px;">
-                    <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">After verification you can</p>
-                    ${highlights.map((h) => `<p style="margin:0 0 7px 0;font-size:14px;line-height:1.55;color:#475569;"><span style="color:#16a34a;font-weight:700;">&#10003;</span>&nbsp;&nbsp;${h}</p>`).join('')}
-                  </td>
-                </tr>
-              </table>`
-    : '';
-
   return `
 <!DOCTYPE html>
 <html lang="en">
@@ -173,39 +162,79 @@ const buildEmailHtml = ({ heading, name, intro = [], ctaText, ctaLink, fallbackA
   <meta name="supported-color-schemes" content="light" />
   <title>${heading}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#f1f5f9;${FONT}-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
-  <!-- Preheader: the preview line seen in the inbox list (envelope rule) -->
-  <div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0;">${heading} — it takes ten seconds.</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f1f5f9;padding:32px 12px;${FONT}">
+<body style="margin:0;padding:0;background-color:#ffffff;${MAIL_FONT}-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
+  <!-- Preheader: the preview line seen in the inbox list -->
+  <div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0;">${preheader}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#ffffff;padding:32px 12px;${MAIL_FONT}">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;${FONT}">
-${BRAND_HEADER_HTML}
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e8edf5;border-radius:18px;overflow:hidden;${MAIL_FONT}">
+
+          <!-- Navy banner: white lockup + fan rays (baked image) -->
           <tr>
-            <td style="padding:36px 32px 28px 32px;background-color:#ffffff;">
-              <h1 style="margin:0 0 18px 0;font-size:22px;line-height:1.35;font-weight:700;color:#0f172a;">${heading}</h1>
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Hi ${name},</p>
-              ${introHtml}
-              ${highlightsHtml}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:26px 0 10px 0;">
+            <td style="padding:0;">
+              <img src="${mailAsset('banner')}" alt="INOVITAZ — Since 2025" width="600" style="width:100%;display:block;border:0;outline:none;text-decoration:none;" />
+            </td>
+          </tr>
+
+          ${hero ? `
+          <tr>
+            <td align="center" style="padding:32px 40px 0 40px;">
+              <img src="${mailAsset(hero)}" alt="" width="240" style="width:240px;display:block;border:0;outline:none;text-decoration:none;" />
+            </td>
+          </tr>` : ''}
+
+          <tr>
+            <td align="center" style="padding:24px 48px 0 48px;">
+              <h1 style="margin:0;font-size:27px;line-height:1.25;color:#0b1b3f;font-weight:bold;letter-spacing:-0.3px;${MAIL_FONT}">${heading}</h1>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:22px 56px 10px 56px;background-color:#ffffff;${MAIL_FONT}">
+              ${bodyHtml}
+              ${cta ? `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0 12px 0;">
                 <tr>
                   <td align="center">
-                    <a href="${ctaLink}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#2563eb;background-image:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:16px 44px;border-radius:12px;">${ctaText}</a>
+                    <a href="${cta.link}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#1e6fff;color:#ffffff;text-decoration:none;font-weight:bold;font-size:16px;letter-spacing:0.4px;padding:15px 44px;border-radius:12px;${MAIL_FONT}">${cta.text}&nbsp;&nbsp;&rarr;</a>
+                  </td>
+                </tr>
+              </table>` : ''}
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr><td style="padding:10px 40px 0 40px;"><div style="border-top:1px solid #e8edf5;"></div></td></tr>
+          <tr>
+            <td style="padding:20px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td width="140">
+                    <img src="${mailAsset('lockup-navy')}" alt="INOVITAZ" width="130" style="width:130px;display:block;border:0;outline:none;text-decoration:none;" />
+                  </td>
+                  <td align="center" style="border-left:1px solid #e8edf5;padding-left:16px;${MAIL_FONT}">
+                    <div style="font-size:12px;color:#64748b;">Need help?</div>
+                    <a href="mailto:support@inovitaz.in" style="font-size:13px;color:#1e6fff;font-weight:bold;text-decoration:none;">support@inovitaz.in</a>
+                  </td>
+                  <td align="right" style="border-left:1px solid #e8edf5;padding-left:16px;">
+                    <table role="presentation" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td><a href="https://www.youtube.com/@inovitaz/" target="_blank" rel="noopener noreferrer"><img src="${mailAsset('social-youtube')}" alt="YouTube" width="32" height="32" style="width:32px;height:32px;display:block;border:0;border-radius:9px;" /></a></td>
+                        <td style="padding-left:7px;"><a href="https://www.instagram.com/inovitaz/" target="_blank" rel="noopener noreferrer"><img src="${mailAsset('social-instagram')}" alt="Instagram" width="32" height="32" style="width:32px;height:32px;display:block;border:0;border-radius:9px;" /></a></td>
+                      </tr>
+                    </table>
                   </td>
                 </tr>
               </table>
-              <p style="margin:14px 0 0 0;font-size:14px;line-height:1.6;color:#64748b;text-align:center;">
-                Button not working? <a href="${ctaLink}" target="_blank" rel="noopener noreferrer" style="color:#2563eb;font-weight:600;text-decoration:none;">${fallbackAnchorText}</a>.
-              </p>
-              ${note ? `<p style="margin:24px 0 0 0;padding-top:20px;border-top:1px solid #e2e8f0;font-size:13px;line-height:1.55;color:#94a3b8;text-align:center;">${note}</p>` : ''}
             </td>
           </tr>
           <tr>
-            <td style="padding:20px 32px;background-color:#f8fafc;text-align:center;border-top:1px solid #e2e8f0;">
-              <p style="margin:0 0 6px 0;font-size:12px;line-height:1.5;color:#94a3b8;">Questions? Just reply to this email — we read every message.</p>
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#b6c2d1;">&copy; ${year} InovitaZ &middot; All rights reserved</p>
+            <td align="center" style="border-top:1px solid #e8edf5;padding:14px 40px 18px 40px;">
+              <div style="font-size:11px;color:#8a94a8;${MAIL_FONT}">&copy; ${year} InovitaZ &middot; All rights reserved.</div>
             </td>
           </tr>
+
         </table>
       </td>
     </tr>
@@ -215,29 +244,48 @@ ${BRAND_HEADER_HTML}
   `.trim();
 };
 
+/* Shared inline blocks (same design language, reused by controllers) */
+const mailBlocks = {
+  /* light project/info card */
+  infoCard: (inner) => `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#f7f9fd;border:1px solid #e5ebf5;border-radius:12px;">
+                <tr>
+                  <td style="padding:14px 18px;${MAIL_FONT}">${inner}</td>
+                </tr>
+              </table>`,
+  /* centered soft note under the content */
+  note: (text) => `
+              <p style="margin:20px 0 0 0;font-size:13px;line-height:1.65;color:#64748b;text-align:center;${MAIL_FONT}">${text}</p>`,
+  /* fallback link pill under a CTA */
+  fallbackLink: (url) => `
+              <p style="margin:24px 0 0 0;font-size:13px;color:#64748b;text-align:center;${MAIL_FONT}">Or copy and paste this link into your browser:</p>
+              <div style="margin:10px auto 0;background:#eaf2ff;border-radius:8px;padding:10px 20px;font-size:12px;color:#1e6fff;word-break:break-all;text-align:center;max-width:440px;${MAIL_FONT}">${url}</div>`,
+  /* paragraph */
+  p: (inner) => `<p style="margin:0 0 14px 0;font-size:15px;line-height:1.8;color:#55617a;${MAIL_FONT}">${inner}</p>`,
+};
+
 /* ------------------------------------------------------------------ */
-/* Public API                                                          */
+/* Mail 01 — Verify Email (fires on signup)                            */
 /* ------------------------------------------------------------------ */
 const sendVerificationEmail = async (email, name, token, { isResend = false } = {}) => {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
   const verificationLink = `${frontendUrl}/verify-email?token=${token}`;
 
   const subject = isResend ? 'Reminder: verify your InovitaZ email' : 'Verify your InovitaZ account';
-  const html = buildEmailHtml({
-    heading: 'Verify your email address',
-    name,
-    intro: isResend
-      ? ["Still not verified? One click below confirms this email address and unlocks the whole premium catalog — source code, schematic, and build guide included with every premium project."]
-      : ['Welcome to <strong style="color:#0f172a;">InovitaZ</strong>. One quick step: confirm this is your email address and your account is active. It takes ten seconds — then the full premium catalog is yours.'],
-    ctaText: 'Verify email address',
-    ctaLink: verificationLink,
-    fallbackAnchorText: 'open the verification link instead',
-    note: "This link expires in 24 hours. If you didn't create an account, you can safely ignore this email.",
-    highlights: [
-      'Download the full source code, schematic, and build guide of any premium project.',
-      'Save projects to your cart and check out securely with Razorpay — digital delivery, nothing ships.',
-      'Re-download your purchased projects anytime from your dashboard.',
-    ],
+  const html = mailShell({
+    preheader: 'One quick step — confirm your email and your account is active.',
+    hero: 'verify',
+    heading: 'Verify Your Email Address',
+    bodyHtml: `
+              ${mailBlocks.p(`<strong style="color:#1e293b;">Hello${name ? ` ${name}` : ''},</strong>`)}
+              ${mailBlocks.p(
+                isResend
+                  ? 'Still not verified? One click below confirms this email address and unlocks your InovitaZ account.'
+                  : 'Thank you for registering with InovitaZ. To complete your account setup, please verify your email address by clicking the button below:'
+              )}
+              ${mailBlocks.fallbackLink(verificationLink)}
+              ${mailBlocks.note('This link stays valid for 24 hours. If you didn&rsquo;t create an account, you can safely ignore this email.')}`,
+    cta: { text: 'Verify Email Address', link: verificationLink },
   });
 
   try {
@@ -254,19 +302,24 @@ const sendVerificationEmail = async (email, name, token, { isResend = false } = 
   }
 };
 
+/* ------------------------------------------------------------------ */
+/* Mail 02 — Password Reset (fires on forgot-password)                 */
+/* ------------------------------------------------------------------ */
 const sendPasswordResetEmail = async (email, name, token) => {
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
   const resetLink = `${frontendUrl}/reset-password/${token}`;
 
   const subject = 'Reset your InovitaZ password';
-  const html = buildEmailHtml({
-    heading: 'Reset your password',
-    name,
-    intro: ['We got your request to reset the password for your InovitaZ account. Choose a new one below and you will be back in your dashboard in under a minute.'],
-    ctaText: 'Reset password',
-    ctaLink: resetLink,
-    fallbackAnchorText: 'open the reset link instead',
-    note: "This link expires in 1 hour. If this wasn't you, ignore this email — your password stays exactly as it was.",
+  const html = mailShell({
+    preheader: 'Reset your password — the link is valid for 1 hour.',
+    hero: 'reset',
+    heading: 'Reset Your Password',
+    bodyHtml: `
+              ${mailBlocks.p(`<strong style="color:#1e293b;">Hello${name ? ` ${name}` : ''},</strong>`)}
+              ${mailBlocks.p('We received a request to reset the password for your InovitaZ account. Click the button below to choose a new one:')}
+              ${mailBlocks.fallbackLink(resetLink)}
+              ${mailBlocks.note('This link expires in 1 hour. If this wasn&rsquo;t you, ignore this email &mdash; your password stays exactly as it was.')}`,
+    cta: { text: 'Reset Password', link: resetLink },
   });
 
   try {
@@ -287,5 +340,7 @@ module.exports = {
   sendVerificationEmail,
   sendPasswordResetEmail,
   sendEmail,
-  BRAND_HEADER_HTML,
+  mailShell,
+  mailBlocks,
+  MAIL_FONT,
 };

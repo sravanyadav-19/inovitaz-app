@@ -13,7 +13,7 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const db = require('../config/db');
 const logger = require('../utils/logger');
-const { sendEmail, BRAND_HEADER_HTML } = require('../utils/email');
+const { sendEmail, mailShell, mailBlocks, MAIL_FONT } = require('../utils/email');
 
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID;
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET;
@@ -714,96 +714,36 @@ const sendOrderConfirmation = async (orderId) => {
     if (claim.length === 0) return;
     logId = claim[0].id;
 
-    const scheduleRows = instResult
-      .map(
-        (i) => `<tr>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${escapeHtml(i.label)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;font-weight:600;text-align:right;">${formatINR(i.amount)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${fmtDateIST(i.due_date)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;">${i.status === 'paid' ? '<span style="color:#16a34a;font-weight:700;">Paid ✓</span>' : '<span style="color:#b45309;">Due</span>'}</td>
-        </tr>`
-      )
-      .join('');
-
     const receiptRow = (label, value, { bold = false, accent = false } = {}) => `
               <tr>
-                <td style="padding:7px 0;font-size:14px;color:#64748b;width:140px;vertical-align:top;">${label}</td>
-                <td style="padding:7px 0;font-size:14px;color:${accent ? '#16a34a' : '#0f172a'};font-weight:${bold || accent ? '700' : '400'};">${value}</td>
+                <td style="padding:7px 0;font-size:14px;color:#64748b;width:140px;vertical-align:top;${MAIL_FONT}">${label}</td>
+                <td style="padding:7px 0;font-size:14px;color:${accent ? '#16a34a' : '#0b1b3f'};font-weight:${bold || accent ? 'bold' : 'normal'};${MAIL_FONT}">${value}</td>
               </tr>`;
 
-    const html = `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Payment receipt</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0;">Advance payment received — your build slot is allocated.</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f1f5f9;padding:32px 12px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
-${BRAND_HEADER_HTML}
-          <tr>
-            <td style="padding:36px 32px 28px 32px;background-color:#ffffff;">
-              <h1 style="margin:0 0 18px 0;font-size:22px;line-height:1.35;font-weight:700;color:#0f172a;">Advance payment received 🎉</h1>
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Hi ${escapeHtml(order.full_name)},</p>
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Your 40% advance for <strong style="color:#0f172a;">${escapeHtml(order.project_title)}</strong> is confirmed — <strong style="color:#0f172a;">your build slot is now allocated</strong> and the workbench starts on it today.</p>
-
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-                <tr>
-                  <td style="padding:16px 20px;">
-                    <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Receipt</p>
+    const html = mailShell({
+      preheader: 'Advance payment received — your build slot is allocated.',
+      hero: 'receipt',
+      heading: 'Advance Payment Received 🎉',
+      bodyHtml: `
+              ${mailBlocks.p(`Hi <strong style="color:#1e293b;">${escapeHtml(order.full_name)}</strong>,`)}
+              ${mailBlocks.p(`Your 40% advance for <strong style="color:#1e293b;">${escapeHtml(order.project_title)}</strong> is confirmed — <strong style="color:#1e293b;">your build slot is now allocated</strong> and the workbench starts on it today.`)}
+              ${mailBlocks.infoCard(`
+                    <p style="margin:0 0 10px 0;font-size:10px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:#64748b;${MAIL_FONT}">Receipt</p>
                     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                       ${receiptRow('Receipt No', receiptNo, { bold: true })}
                       ${receiptRow('Payment ID', escapeHtml(paymentId || '—'))}
                       ${receiptRow('Paid on', fmtDateTimeIST(advance && advance.paid_at ? advance.paid_at : new Date()))}
-                      ${receiptRow('Amount paid', `${formatINR(advance ? advance.amount : 0)} <span style="font-weight:400;color:#64748b;">(40% advance)</span>`, { accent: true })}
+                      ${receiptRow('Amount paid', `${formatINR(advance ? advance.amount : 0)} <span style="font-weight:normal;color:#64748b;">(40% advance)</span>`, { accent: true })}
                       ${receiptRow('Order total', formatINR(order.total_amount), { bold: true })}
                       ${receiptRow('Balance remaining', formatINR(balance))}
-                    </table>
-                  </td>
-                </tr>
-              </table>
-
-              <p style="margin:24px 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Payment schedule</p>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:collapse;">
-                <tr style="background-color:#f8fafc;">
-                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Installment</th>
-                  <th style="padding:9px 12px;text-align:right;font-size:12px;color:#64748b;">Amount</th>
-                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Due</th>
-                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Status</th>
-                </tr>
-                ${scheduleRows}
-              </table>
-
-              ${next ? `<p style="margin:18px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">Next up: <strong style="color:#0f172a;">${formatINR(next.amount)}</strong> — due by <strong style="color:#0f172a;">${fmtDateIST(next.due_date)}</strong>. Pay anytime from your order page.</p>` : ''}
-
-              <p style="margin:18px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">Delivery: ${escapeHtml(order.delivery_label)}${order.delivery_room ? `, ${escapeHtml(order.delivery_room)}` : ''} &middot; Build deadline: <strong style="color:#0f172a;">${fmtDateIST(order.deadline)}</strong> (25 days)</p>
-
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:26px 0 10px 0;">
-                <tr>
-                  <td align="center">
-                    <a href="https://order.inovitaz.in/track" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#2563eb;background-image:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:16px 44px;border-radius:12px;">Track your build</a>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:20px 32px;background-color:#f8fafc;text-align:center;border-top:1px solid #e2e8f0;">
-              <p style="margin:0 0 6px 0;font-size:12px;line-height:1.5;color:#94a3b8;">Questions? Just reply to this email — we read every message.</p>
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#b6c2d1;">&copy; ${new Date().getFullYear()} InovitaZ &middot; All rights reserved</p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`.trim();
+                    </table>`)}
+              <p style="margin:24px 0 10px 0;font-size:10px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:#64748b;${MAIL_FONT}">Payment schedule</p>
+              ${scheduleTableHtml(instResult)}
+              ${next ? mailBlocks.p(`Next up: <strong style="color:#1e293b;">${formatINR(next.amount)}</strong> — due by <strong style="color:#1e293b;">${fmtDateIST(next.due_date)}</strong>. Pay anytime from your order page.`) : ''}
+              ${mailBlocks.p(`Delivery: ${escapeHtml(order.delivery_label)}${order.delivery_room ? `, ${escapeHtml(order.delivery_room)}` : ''} &middot; Build deadline: <strong style="color:#1e293b;">${fmtDateIST(order.deadline)}</strong> (25 days)`)}
+              ${mailBlocks.note('We&rsquo;ll mail you the moment your build is ready. Progress is always visible on your Track Build page.')}`,
+      cta: { text: 'Track Your Build', link: 'https://order.inovitaz.in/track' },
+    });
 
     await sendEmail({
       to: order.email,
@@ -886,74 +826,33 @@ const scheduleTableHtml = (installments) => {
   const rows = installments
     .map(
       (i) => `<tr>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${escapeHtml(i.label)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;font-weight:600;text-align:right;">${formatINR(i.amount)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${fmtDateIST(i.due_date)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;">${i.status === 'paid' ? '<span style="color:#16a34a;font-weight:700;">Paid ✓</span>' : '<span style="color:#b45309;">Due</span>'}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:13px;color:#1e293b;${MAIL_FONT}">${escapeHtml(i.label)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:13px;color:#0b1b3f;font-weight:bold;text-align:right;${MAIL_FONT}">${formatINR(i.amount)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:13px;color:#64748b;${MAIL_FONT}">${fmtDateIST(i.due_date)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:13px;${MAIL_FONT}">${i.status === 'paid' ? '<span style="color:#16a34a;font-weight:bold;">Paid ✓</span>' : '<span style="color:#b45309;">Due</span>'}</td>
         </tr>`
     )
     .join('');
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:collapse;">
-              <tr style="background-color:#f8fafc;">
-                <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Installment</th>
-                <th style="padding:9px 12px;text-align:right;font-size:12px;color:#64748b;">Amount</th>
-                <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Due</th>
-                <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Status</th>
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5ebf5;border-radius:12px;overflow:hidden;border-collapse:collapse;">
+              <tr style="background-color:#f2f6fd;">
+                <th style="padding:10px 12px;text-align:left;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Installment</th>
+                <th style="padding:10px 12px;text-align:right;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Amount</th>
+                <th style="padding:10px 12px;text-align:left;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Due</th>
+                <th style="padding:10px 12px;text-align:left;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Status</th>
               </tr>
               ${rows}
             </table>`;
 };
 
-/* The branded shell — same design language as the auth + receipt mails. */
-const lifecycleShell = ({ preheader, heading, bodyHtml, cta }) => `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${heading}</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0;">${preheader}</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f1f5f9;padding:32px 12px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
-${BRAND_HEADER_HTML}
-          <tr>
-            <td style="padding:36px 32px 28px 32px;background-color:#ffffff;">
-              <h1 style="margin:0 0 18px 0;font-size:22px;line-height:1.35;font-weight:700;color:#0f172a;">${heading}</h1>
-              ${bodyHtml}
-              ${
-                cta
-                  ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:26px 0 10px 0;">
-                <tr>
-                  <td align="center">
-                    <a href="${cta.link}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#2563eb;background-image:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:16px 44px;border-radius:12px;">${cta.text}</a>
-                  </td>
-                </tr>
-              </table>`
-                  : ''
-              }
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:20px 32px;background-color:#f8fafc;text-align:center;border-top:1px solid #e2e8f0;">
-              <p style="margin:0 0 6px 0;font-size:12px;line-height:1.5;color:#94a3b8;">Questions? Just reply to this email — we read every message.</p>
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#b6c2d1;">&copy; ${new Date().getFullYear()} InovitaZ &middot; All rights reserved</p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`.trim();
+/* The lifecycle mails wear the shared mailShell — one design system for
+ * every transactional mail (auth, receipts, lifecycle, support). */
+const lifecycleShell = ({ preheader, hero, heading, bodyHtml, cta }) =>
+  mailShell({ preheader, hero, heading, bodyHtml, cta });
 
 const infoBox = (inner) => `
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#f7f9fd;border:1px solid #e5ebf5;border-radius:12px;">
                 <tr>
-                  <td style="padding:16px 20px;font-size:15px;line-height:1.65;color:#334155;">${inner}</td>
+                  <td style="padding:16px 20px;font-size:15px;line-height:1.7;color:#334155;${MAIL_FONT}">${inner}</td>
                 </tr>
               </table>`;
 
@@ -980,22 +879,30 @@ const sendBuildReadyMail = async (orderId) => {
 
     const balanceBlock =
       balance > 0
-        ? infoBox(
-            `<strong style="color:#0f172a;">One step left.</strong> Outstanding balance: <strong style="color:#b45309;">${formatINR(balance)}</strong>. Pay now from your order page (UPI or card), or keep it ready at handover — delivery is in person, and the handover is scheduled once the payment is in.`
-          )
+        ? `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 6px 0;background-color:#fffbeb;border:1px solid #fde68a;border-radius:12px;">
+                <tr>
+                  <td style="padding:20px;text-align:center;${MAIL_FONT}">
+                    <div style="font-size:11px;color:#92400e;text-transform:uppercase;letter-spacing:1.4px;font-weight:bold;">Balance due</div>
+                    <div style="font-size:32px;color:#b45309;font-weight:bold;margin-top:4px;">${formatINR(balance)}</div>
+                    <div style="font-size:12px;line-height:1.6;color:#92400e;margin-top:8px;">One step left — pay now from your order page (UPI or card), or keep it ready at handover. Delivery is in person, scheduled once the payment is in.</div>
+                  </td>
+                </tr>
+              </table>`
         : infoBox(
             `<strong style="color:#16a34a;">Fully paid ✓</strong> — nothing left to pay. Your project will be delivered to you within <strong style="color:#0f172a;">2–3 business days</strong>.`
           );
 
     const html = lifecycleShell({
       preheader: `${order.project_title} is built and tested — next stop, delivery.`,
+      hero: 'build',
       heading: 'Your build is complete 🎉',
       bodyHtml: `
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Hi ${escapeHtml(order.full_name)},</p>
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Great news — your <strong style="color:#0f172a;">${escapeHtml(order.project_title)}</strong> build is complete and tested.</p>
-              ${early ? `<p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#16a34a;font-weight:600;">🎉 Ahead of schedule — the deadline was ${fmtDateIST(order.deadline)}.</p>` : ''}
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#55617a;line-height:1.8;">Hi ${escapeHtml(order.full_name)},</p>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#55617a;line-height:1.8;">Great news — your <strong style="color:#1e293b;">${escapeHtml(order.project_title)}</strong> build is complete and tested.</p>
+              ${early ? `<p style="margin:0 0 16px 0;text-align:center;"><span style="display:inline-block;background-color:#dcfce7;color:#166534;font-size:12px;font-weight:bold;padding:6px 14px;border-radius:999px;">⚡ Finished ahead of schedule — the deadline was ${fmtDateIST(order.deadline)}</span></p>` : ''}
               ${balanceBlock}
-              <p style="margin:24px 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Payment schedule</p>
+              <p style="margin:24px 0 10px 0;font-size:10px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:#64748b;">Payment schedule</p>
               ${scheduleTableHtml(installments)}`,
       cta:
         balance > 0
@@ -1039,37 +946,38 @@ const sendDeliveredMail = async (orderId) => {
     const receiptRows = installments
       .map(
         (i) => `<tr>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${escapeHtml(i.label)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#0f172a;font-weight:600;text-align:right;">${formatINR(i.amount)}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;color:#334155;">${i.paid_at ? fmtDateIST(i.paid_at) : '—'}</td>
-          <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;font-family:monospace;">${escapeHtml(paymentIds[i.installment_number] || '—')}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:13px;color:#1e293b;${MAIL_FONT}">${escapeHtml(i.label)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:13px;color:#0b1b3f;font-weight:bold;text-align:right;${MAIL_FONT}">${formatINR(i.amount)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:13px;color:#64748b;${MAIL_FONT}">${i.paid_at ? fmtDateIST(i.paid_at) : '—'}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #e5ebf5;font-size:11px;color:#8a94a8;${MAIL_FONT}">${escapeHtml(paymentIds[i.installment_number] || '—')}</td>
         </tr>`
       )
       .join('');
 
     const html = lifecycleShell({
       preheader: `${order.project_title} delivered — receipt inside.`,
+      hero: 'delivered',
       heading: 'Delivered ✅',
       bodyHtml: `
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Hi ${escapeHtml(order.full_name)},</p>
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#475569;">Your <strong style="color:#0f172a;">${escapeHtml(order.project_title)}</strong> was delivered on ${fmtDateIST(new Date())}. It was a pleasure building for you — thank you for choosing InovitaZ.</p>
-              <p style="margin:24px 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#94a3b8;">Full payment receipt</p>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:collapse;">
-                <tr style="background-color:#f8fafc;">
-                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Installment</th>
-                  <th style="padding:9px 12px;text-align:right;font-size:12px;color:#64748b;">Amount</th>
-                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Paid on</th>
-                  <th style="padding:9px 12px;text-align:left;font-size:12px;color:#64748b;">Payment ID</th>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#55617a;line-height:1.8;">Hi ${escapeHtml(order.full_name)},</p>
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.65;color:#55617a;line-height:1.8;">Your <strong style="color:#1e293b;">${escapeHtml(order.project_title)}</strong> was delivered on ${fmtDateIST(new Date())}. It was a pleasure building for you — thank you for choosing InovitaZ.</p>
+              <p style="margin:24px 0 10px 0;font-size:10px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:#64748b;">Full payment receipt</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5ebf5;border-radius:12px;overflow:hidden;border-collapse:collapse;">
+                <tr style="background-color:#f2f6fd;">
+                  <th style="padding:10px 12px;text-align:left;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Installment</th>
+                  <th style="padding:10px 12px;text-align:right;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Amount</th>
+                  <th style="padding:10px 12px;text-align:left;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Paid on</th>
+                  <th style="padding:10px 12px;text-align:left;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:bold;${MAIL_FONT}">Payment ID</th>
                 </tr>
                 ${receiptRows}
-                <tr style="background-color:#f8fafc;">
-                  <td style="padding:10px 12px;font-size:14px;font-weight:700;color:#0f172a;">Total paid</td>
-                  <td style="padding:10px 12px;font-size:14px;font-weight:700;color:#16a34a;text-align:right;">${formatINR(totalPaid)}</td>
+                <tr style="background-color:#f0fdf4;">
+                  <td style="padding:13px 12px;font-size:13px;font-weight:bold;color:#166534;${MAIL_FONT}">Total paid</td>
+                  <td style="padding:13px 12px;font-size:16px;font-weight:bold;color:#16a34a;text-align:right;${MAIL_FONT}">${formatINR(totalPaid)}</td>
                   <td colspan="2"></td>
                 </tr>
               </table>
-              <p style="margin:18px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">Keep this mail as your receipt. Questions, feedback, or your next project — just reply to this email; we read every message. We look forward to building with you again.</p>
-              <p style="margin:16px 0 0 0;font-size:14px;line-height:1.6;color:#475569;">— Team InovitaZ</p>`,
+              <p style="margin:18px 0 0 0;font-size:14px;line-height:1.6;color:#55617a;line-height:1.8;">Keep this mail as your receipt. Questions, feedback, or your next project — just reply to this email; we read every message. We look forward to building with you again.</p>
+              <p style="margin:16px 0 0 0;font-size:14px;line-height:1.6;color:#55617a;line-height:1.8;">— Team InovitaZ</p>`,
     });
 
     await sendEmail({
