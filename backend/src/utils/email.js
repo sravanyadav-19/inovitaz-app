@@ -214,7 +214,7 @@ const mailShell = ({ preheader, hero, heading, bodyHtml, cta }) => {
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td width="140">
-                    <img src="${mailAsset('lockup-navy')}" alt="INOVITAZ" width="130" style="width:130px;display:block;border:0;outline:none;text-decoration:none;" />
+                    <img src="${mailAsset('logo')}" alt="INOVITAZ" width="130" style="width:130px;display:block;border:0;outline:none;text-decoration:none;" />
                   </td>
                   <td align="center" style="border-left:1px solid #e8edf5;padding-left:16px;${MAIL_FONT}">
                     <div style="font-size:12px;color:#64748b;">Need help?</div>
