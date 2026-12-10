@@ -16,7 +16,9 @@ const poolConfig = {
   database: process.env.DB_NAME || "inovitaz_db",
   max: 10,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
+  // 15s: Neon free tier auto-suspends after ~5 min idle and needs a few
+  // seconds to resume — 5s was killing cold boots.
+  connectionTimeoutMillis: 15000,
 };
 
 if (process.env.NODE_ENV === "production") {
@@ -27,17 +29,27 @@ if (process.env.NODE_ENV === "production") {
 
 const pool = new Pool(poolConfig);
 
-const testConnection = async () => {
-  try {
-    const client = await pool.connect();
-    const result = await client.query("SELECT NOW()");
-    logger.info(`Database connected - Server time: ${result.rows[0].now}`);
-    client.release();
-    return true;
-  } catch (error) {
-    logger.error("Database connection failed", { message: error.message });
-    throw error;
+// Retry with backoff: when Render wakes the service from hibernation, the
+// Neon database is usually still resuming from its own auto-suspend. The
+// first connection attempt warms Neon up; later attempts succeed. Only give
+// up (and let the process exit) after all retries are exhausted.
+const testConnection = async (attempts = 5) => {
+  let lastError;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      const client = await pool.connect();
+      const result = await client.query("SELECT NOW()");
+      logger.info(`Database connected - Server time: ${result.rows[0].now}`);
+      client.release();
+      return true;
+    } catch (error) {
+      lastError = error;
+      logger.warn(`Database connection attempt ${i}/${attempts} failed`, { message: error.message });
+      if (i < attempts) await new Promise((r) => setTimeout(r, 4000));
+    }
   }
+  logger.error("Database connection failed after retries", { message: lastError.message });
+  throw lastError;
 };
 
 /**
