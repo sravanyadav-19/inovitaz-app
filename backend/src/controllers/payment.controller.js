@@ -5,6 +5,7 @@ const logger = require('../utils/logger');
 const { secureCompare } = require('../utils/secureCompare');
 const { resolveValidCoupon } = require('../services/couponService');
 const completeOrderHooks = require('./completeOrder.controller');
+const { sendEmail, mailShell, mailBlocks, MAIL_FONT } = require('../utils/email');
 
 /**
  * Razorpay keys are optional in development/test (mock payment mode).
@@ -299,6 +300,13 @@ const verifyPayment = async (req, res) => {
     await markBuildRequestAdvancePaid(result.internalOrderId);
     await completeOrderHooks.handleInstallmentPaid(result.internalOrderId, razorpay_order_id);
 
+    // Mail 08 — thank the docs-bundle buyer (fire-and-forget; never blocks payment)
+    if (!result.alreadyProcessed) {
+      sendBundleThanksMail(result.internalOrderId).catch((err) =>
+        logger.error('Bundle thank-you mail failed', { error: err.message })
+      );
+    }
+
     logger.payment(
       result.alreadyProcessed ? 'PAYMENT_DUPLICATE' : 'PAYMENT_VERIFIED',
       razorpay_payment_id,
@@ -387,6 +395,11 @@ const handleWebhook = async (req, res) => {
     await markBuildRequestAdvancePaid(order[0].id);
     await completeOrderHooks.handleInstallmentPaid(order[0].id, razorpayOrderId);
 
+    // Mail 08 — same thank-you when the webhook is the fresh -> paid transition
+    sendBundleThanksMail(order[0].id).catch((err) =>
+      logger.error('Bundle thank-you mail failed', { error: err.message })
+    );
+
     logger.payment('WEBHOOK_SUCCESS', razorpayOrderId, null, 'paid');
     return res.json({ success: true, message: 'Payment captured successfully' });
   } catch (error) {
@@ -444,6 +457,73 @@ const getPaymentStatus = async (req, res) => {
  * flip that request to advance_paid so the build pipeline can start.
  * Best-effort — a failure here must never break payment verification.
  */
+/* ------------------------------------------------------------------ */
+/* Mail 08 — Bundle Thank-You (fires once, on the fresh -> paid       */
+/* transition of a main-site docs-bundle order). Build-request        */
+/* advances and completeOrder installments are excluded — those flows */
+/* already own their lifecycle mails (03/04/05).                      */
+/* ------------------------------------------------------------------ */
+const sendBundleThanksMail = async (internalOrderId) => {
+  const rows = await db.query(
+    `SELECT u.name, u.email,
+            COALESCE(string_agg(p.title, ' &middot; ' ORDER BY p.title), 'Docs Bundle') AS bundles
+     FROM orders o
+     JOIN users u ON u.id = o.user_id
+     LEFT JOIN order_items oi ON oi.order_id = o.id
+     LEFT JOIN projects p ON p.id = oi.project_id
+     WHERE o.id = $1
+       AND NOT EXISTS (SELECT 1 FROM build_requests br WHERE br.advance_order_id = o.id)
+       AND NOT EXISTS (SELECT 1 FROM order_installments oi2 WHERE oi2.order_id = o.id)
+     GROUP BY u.name, u.email`,
+    [internalOrderId]
+  );
+
+  // Zero rows => not a plain docs-bundle purchase (build advance / installment) — skip.
+  if (!rows.length || !rows[0].email) return;
+
+  const { name, email, bundles } = rows[0];
+  const firstName = String(name || '').trim().split(/\s+/)[0] || 'there';
+  const downloadsUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/dashboard`;
+
+  const html = mailShell({
+    preheader: `Your docs bundle is unlocked, ${firstName} — thank you for your purchase!`,
+    hero: 'bundle',
+    heading: `Thank you, ${firstName}! 🎉`,
+    bodyHtml: `
+              ${mailBlocks.p(
+                'Your payment is confirmed and the bundle is officially <strong style="color:#0b1b3f;">yours</strong> — every document, every line of code, every build note is unlocked and ready whenever you are.'
+              )}
+              ${mailBlocks.infoCard(`
+                <div style="font-size:11px;letter-spacing:1.2px;color:#8a94a8;text-transform:uppercase;padding-bottom:6px;${MAIL_FONT}">Your bundle</div>
+                <div style="font-size:17px;font-weight:bold;color:#0b1b3f;padding-bottom:4px;${MAIL_FONT}">📦 ${bundles}</div>
+                <div style="font-size:13px;color:#55617a;${MAIL_FONT}">Project report &middot; Circuit diagrams &middot; Source code &middot; Build notes &middot; Demo guide</div>`)}
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 6px 0;">
+                <tr>
+                  <td style="background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:13px 18px;font-size:14px;line-height:1.6;color:#166534;${MAIL_FONT}">
+                    ✅ <strong>Payment confirmed</strong> &middot; Lifetime access unlocked &middot; Download anytime
+                  </td>
+                </tr>
+              </table>
+              ${mailBlocks.p(
+                'We poured everything we know into this bundle so you can go from <em>idea</em> to a working, demo-ready project. We genuinely hope it becomes the foundation of a successful build — so explore it, break it, rebuild it, and make it yours. 🚀'
+              )}
+              ${mailBlocks.p(
+                'Stuck on something? Just reply to this email or write to <a href="mailto:support@inovitaz.in" style="color:#1e6fff;font-weight:bold;text-decoration:none;">support@inovitaz.in</a> — a real human from our team replies within 24 hours.'
+              )}`,
+    cta: { text: 'Open My Downloads', link: downloadsUrl },
+  });
+
+  await sendEmail({
+    to: email,
+    subject: `Thank you, ${firstName} — your bundle is unlocked 🎉`,
+    html,
+    devLogLabel: '📧 BUNDLE THANK-YOU EMAIL (not sent - SMTP/API not configured)',
+    devLogLink: downloadsUrl,
+  });
+
+  logger.info('📧 Bundle thank-you mail sent', { orderId: internalOrderId, to: email });
+};
+
 const markBuildRequestAdvancePaid = async (internalOrderId) => {
   try {
     await db.query(
