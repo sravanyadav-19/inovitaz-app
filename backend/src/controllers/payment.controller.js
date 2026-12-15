@@ -479,7 +479,7 @@ const sendBundleThanksMail = async (internalOrderId) => {
   );
 
   // Zero rows => not a plain docs-bundle purchase (build advance / installment) — skip.
-  if (!rows.length || !rows[0].email) return;
+  if (!rows.length || !rows[0].email) return false;
 
   const { name, email, bundles } = rows[0];
   const firstName = String(name || '').trim().split(/\s+/)[0] || 'there';
@@ -522,6 +522,7 @@ const sendBundleThanksMail = async (internalOrderId) => {
   });
 
   logger.info('📧 Bundle thank-you mail sent', { orderId: internalOrderId, to: email });
+  return true;
 };
 
 const markBuildRequestAdvancePaid = async (internalOrderId) => {
@@ -542,4 +543,5 @@ module.exports = {
   verifyPayment,
   handleWebhook,
   getPaymentStatus,
+  sendBundleThanksMail,
 };
