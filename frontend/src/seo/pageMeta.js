@@ -10,7 +10,7 @@ import { useEffect } from 'react';
 import { useLocation, matchPath } from 'react-router-dom';
 
 export const SITE_URL = 'https://www.inovitaz.in';
-export const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.jpg`;
+export const DEFAULT_OG_IMAGE = `${SITE_URL}/og-home.jpg`;
 
 const DEFAULT_TITLE = 'InovitaZ — Custom Project Builds & DIY Docs Bundles';
 const DEFAULT_DESC =
