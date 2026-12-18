@@ -2,8 +2,40 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>InovitaZ</title>
+    <title>InovitaZ — Custom Project Builds & DIY Docs Bundles</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <!-- Primary meta (per-page overrides applied at runtime by src/seo/pageMeta.js) -->
+    <meta
+      name="description"
+      content="InovitaZ designs, assembles and delivers working engineering projects — IoT, robotics, embedded systems — at VIT-AP University. Buy a custom build or grab an instant DIY docs bundle with code, circuits and reports."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="author" content="InovitaZ" />
+    <link rel="canonical" href="https://www.inovitaz.in/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="InovitaZ" />
+    <meta property="og:title" content="InovitaZ — Custom Project Builds & DIY Docs Bundles" />
+    <meta
+      property="og:description"
+      content="Working engineering projects — IoT, robotics, embedded systems — built and delivered at VIT-AP University, plus instant DIY docs bundles with code, circuits and reports."
+    />
+    <meta property="og:url" content="https://www.inovitaz.in/" />
+    <meta property="og:image" content="https://www.inovitaz.in/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_IN" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="InovitaZ — Custom Project Builds & DIY Docs Bundles" />
+    <meta
+      name="twitter:description"
+      content="Working engineering projects — IoT, robotics, embedded systems — built and delivered at VIT-AP University, plus instant DIY docs bundles."
+    />
+    <meta name="twitter:image" content="https://www.inovitaz.in/og-image.jpg" />
 
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png" />
@@ -19,11 +51,49 @@
       rel="stylesheet"
     />
 
+    <!-- Structured data: Organization -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "InovitaZ",
+        "url": "https://www.inovitaz.in/",
+        "logo": "https://www.inovitaz.in/icon-512.png",
+        "description": "InovitaZ designs, builds and delivers working engineering projects — IoT, robotics, embedded systems — for students, and sells complete DIY documentation bundles.",
+        "email": "support@inovitaz.in",
+        "sameAs": ["https://www.youtube.com/@inovitaz/", "https://www.instagram.com/inovitaz/"],
+        "contactPoint": {
+          "@type": "ContactPoint",
+          "contactType": "customer support",
+          "email": "support@inovitaz.in",
+          "availableLanguage": ["English", "Telugu", "Hindi"]
+        }
+      }
+    </script>
+    <!-- Structured data: WebSite + SearchAction -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "InovitaZ",
+        "url": "https://www.inovitaz.in/",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": {
+            "@type": "EntryPoint",
+            "urlTemplate": "https://www.inovitaz.in/projects?search={search_term_string}"
+          },
+          "query-input": "required name=search_term_string"
+        }
+      }
+    </script>
+
     <!-- ✅ Correct Razorpay Script -->
     <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
   </head>
 
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script></body>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
 </html>

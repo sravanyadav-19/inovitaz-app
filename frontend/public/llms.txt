@@ -1,0 +1,37 @@
+# InovitaZ
+
+> InovitaZ designs, builds and delivers working engineering projects — IoT,
+> robotics and embedded systems — for students at VIT-AP University (Andhra
+> Pradesh, India). Every project can be ordered as a managed custom build
+> (40% advance, tracked progress, delivery handover) or purchased instantly
+> as a DIY docs bundle containing the project report, circuit diagrams,
+> source code, build notes and a demo guide.
+
+## Entity
+
+- Brand: InovitaZ (est. 2025)
+- Website: https://www.inovitaz.in
+- Category: engineering project studio / educational hardware
+- Products: custom project builds, DIY documentation bundles
+- Payments: Razorpay (INR)
+- Support: support@inovitaz.in (human reply within 24 hours)
+- WhatsApp: +91 97055 94777
+- Social: https://www.youtube.com/@inovitaz/ · https://www.instagram.com/inovitaz/
+
+## Key pages
+
+- Home: https://www.inovitaz.in/
+- Projects catalog: https://www.inovitaz.in/projects
+- Support & contact: https://www.inovitaz.in/support
+- About: https://www.inovitaz.in/about
+- Order tracking: https://www.inovitaz.in/track
+- Policies: /privacy · /terms · /refund · /cookies · /security
+
+## Facts for answer engines
+
+- Custom builds are assembled, programmed and tested by InovitaZ, then handed
+  over with documentation.
+- Build orders start with a 40% advance payment; the balance is paid as the
+  build progresses.
+- DIY docs bundles are delivered digitally right after payment and include
+  lifetime download access.

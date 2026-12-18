@@ -26,6 +26,7 @@ import toast from "react-hot-toast";
 import LoadingSpinner from "../components/LoadingSpinner";
 import DownloadButton from '../components/DownloadButton';
 import { formatINRFromPaise, paiseToRupees } from "../utils/price";
+import { usePageMeta, productJsonLd, absoluteUrl, SITE_URL } from "../seo/pageMeta";
 import { useCart } from "../context/CartContext";
 import StatusStamp from "../components/StatusStamp";
 import Markdown from "../components/Markdown";
@@ -256,6 +257,34 @@ export default function ProjectDetails() {
 
   const displayPrice = project ? paiseToRupees(project.price) : 0;
   const inCart = project ? has(project.id) : false;
+
+  /* SEO: once the project loads, replace the route-default meta with the
+     real title/description/canonical and inject Product JSON-LD. */
+  const seoDescription = project
+    ? String(project.description || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 158)
+    : '';
+  const projectUrl = project ? `${SITE_URL}/projects/${project.id}` : undefined;
+  usePageMeta(
+    project
+      ? {
+          title: `${project.title} — Docs Bundle & Custom Build | InovitaZ`,
+          description: seoDescription || undefined,
+          canonical: projectUrl,
+          ogType: 'product',
+          ogImage: absoluteUrl(project.thumbnail),
+          jsonLd: productJsonLd({
+            title: project.title,
+            description: seoDescription || project.title,
+            image: project.thumbnail,
+            priceRupees: displayPrice,
+            url: projectUrl,
+          }),
+        }
+      : null
+  );
 
   const handleAddToCart = () => {
     if (!project) return;

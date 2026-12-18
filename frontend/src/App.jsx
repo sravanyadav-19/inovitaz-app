@@ -7,6 +7,7 @@ import Footer from './components/Footer';
 import ProtectedRoute from './components/ProtectedRoute';
 import AdminRoute from './components/AdminRoute';
 import ScrollToTop from './components/ScrollToTop';
+import { SeoManager } from './seo/pageMeta';
 import CookieConsent from './components/CookieConsent';
 import SupportFab from './components/SupportFab';
 import OrderPromoPopup from './components/OrderPromoPopup';
@@ -52,6 +53,7 @@ function App() {
     <ErrorBoundary>
       <div className="min-h-screen flex flex-col">
         <ScrollToTop />
+        <SeoManager />
         <Navbar />
         <main className="flex-grow">
           <Routes>

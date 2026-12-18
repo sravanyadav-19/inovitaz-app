@@ -1,0 +1,35 @@
+# InovitaZ — robots.txt
+# Public pages are open to all crawlers; private/utility routes stay out.
+
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /cart
+Disallow: /order/
+Disallow: /reset-password
+Disallow: /verify-email
+
+# --- AI crawlers: explicitly welcome (AI visibility) ---
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+Sitemap: https://www.inovitaz.in/sitemap.xml
